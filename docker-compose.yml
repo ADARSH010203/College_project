@@ -1,0 +1,99 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:6
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: example
+    volumes:
+      - mongodb_data:/data/db
+    ports:
+      - "27017:27017"
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  minio:
+    image: minio/minio:latest
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    command: server /data --console-address ":9001"
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - MONGODB_URL=mongodb://root:example@mongodb:27017
+      - MONGODB_DATABASE=document_analysis
+      - REDIS_URL=redis://redis:6379/0
+      - S3_ENDPOINT=minio:9000
+      - S3_ACCESS_KEY=minioadmin
+      - S3_SECRET_KEY=minioadmin
+      - S3_BUCKET_NAME=documents
+      - SECRET_KEY=your-super-secret-jwt-key-change-in-production
+      - GROQ_API_KEY=
+      - CHROMA_ENDPOINT=
+      - LOCAL_STORAGE_PATH=/app/local_storage
+    depends_on:
+      - mongodb
+      - redis
+      - minio
+    volumes:
+      - ./backend:/app
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: celery -A app.workers.celery_app worker --loglevel=info
+    environment:
+      - MONGODB_URL=mongodb://root:example@mongodb:27017
+      - MONGODB_DATABASE=document_analysis
+      - REDIS_URL=redis://redis:6379/0
+      - S3_ENDPOINT=minio:9000
+      - S3_ACCESS_KEY=minioadmin
+      - S3_SECRET_KEY=minioadmin
+      - S3_BUCKET_NAME=documents
+      - SECRET_KEY=your-super-secret-jwt-key-change-in-production
+      - GROQ_API_KEY=
+      - CHROMA_ENDPOINT=
+      - LOCAL_STORAGE_PATH=/app/local_storage
+    depends_on:
+      - mongodb
+      - redis
+      - minio
+    volumes:
+      - ./backend:/app
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:8000
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5173"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  mongodb_data:
+  minio_data:
